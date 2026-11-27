@@ -15,7 +15,7 @@ so they load for a student reading the page in Canvas.
 
 import re
 
-from .markdown import render
+from .markdown import render, render_inline
 from .models import Question, QuestionKind, Quiz
 
 
@@ -86,6 +86,12 @@ def as_markdown(quiz: Quiz, base_url: str, answers: bool = True) -> str:
             mark = "[x]" if (answers and choice.is_correct) else "[ ]"
             lines.append(f"- {mark} {choice.text}")
         lines.append("")
+        # The explanation names the answer, so it goes only where answers do,
+        # as the block quote the import reads back.
+        if answers and question.explanation:
+            explanation = absolute_markdown(question.explanation, base_url)
+            lines.extend(f"> {line}".rstrip() for line in explanation.split("\n"))
+            lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -107,6 +113,7 @@ def as_html(quiz: Quiz, base_url: str, answers: bool = True) -> str:
         "img { max-width: 100%; height: auto; }",
         "li.correct { font-weight: 700; }",
         ".answer { color: #2c7a51; }",
+        ".explanation { border-left: 3px solid #ccc; padding-left: 0.8rem; color: #444; }",
         "</style>",
         "</head>",
         "<body>",
@@ -119,15 +126,18 @@ def as_html(quiz: Quiz, base_url: str, answers: bool = True) -> str:
             parts.append(absolute_html(f'<p><img src="{_escape(question.image_url)}" alt=""></p>', base_url))
         if describe(question, answers):
             parts.append(f"<p><em>{_escape(describe(question, answers))}</em></p>")
-        if not question.choices:
-            continue
-        parts.append("<ul>")
-        for choice in question.choices:
-            correct = answers and choice.is_correct
-            tick = ' <span class="answer">&#10003;</span>' if correct else ""
-            css = ' class="correct"' if correct else ""
-            parts.append(f"<li{css}>{_escape(choice.text)}{tick}</li>")
-        parts.append("</ul>")
+        if question.choices:
+            parts.append("<ul>")
+            for choice in question.choices:
+                correct = answers and choice.is_correct
+                tick = ' <span class="answer">&#10003;</span>' if correct else ""
+                css = ' class="correct"' if correct else ""
+                choice_html = absolute_html(render_inline(choice.text), base_url)
+                parts.append(f"<li{css}>{choice_html}{tick}</li>")
+            parts.append("</ul>")
+        if answers and question.explanation:
+            explanation_html = absolute_html(render(question.explanation), base_url)
+            parts.append(f'<div class="explanation">{explanation_html}</div>')
     parts.append("</body>")
     parts.append("</html>")
     return "\n".join(parts) + "\n"

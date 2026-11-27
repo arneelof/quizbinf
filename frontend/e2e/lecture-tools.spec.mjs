@@ -34,7 +34,7 @@ async function addQuestion(quiz, text, choices) {
   await quiz.locator('textarea[name="qtext"]').fill(text);
   const inputs = quiz.locator('.add-q input[placeholder="Choice text"]');
   for (let i = 0; i < choices.length; i++) await inputs.nth(i).fill(choices[i]);
-  await quiz.locator('.add-q input[type="radio"]').first().check();
+  await quiz.locator('.add-q .choice-row input[type="radio"]').first().check();
   await quiz.getByRole('button', { name: 'Save question' }).click();
   // Markdown is rendered, so match the drawn text rather than the source.
   const rendered = text.replace(/\*\*/g, '');
@@ -164,6 +164,88 @@ test('a way in stays on screen once the questions have started', async ({ browse
   expect(small.width).toBeLessThan(big.width);
   expect(small.width).toBeGreaterThan(80);
   await expect(page.locator('app-question-panel')).toContainText('Which aligns locally');
+
+  await ctx.close();
+});
+
+test('every projected view carries a way in, at every stage', async ({ browser }) => {
+  // The teacher projects whichever screen is up; a latecomer should not
+  // depend on which one that is.
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+  const page = await ctx.newPage();
+  await loginAs(page, 'teacher');
+  await page.waitForURL('**/teacher');
+  const quiz = await newQuiz(page, 'Way-in quiz');
+  await addQuestion(quiz, 'Which aligns locally', ['a', 'b']);
+  await quiz.getByRole('button', { name: 'Run session ▶' }).click();
+  await page.waitForURL('**/teacher/session/*/join');
+  const code = page.url().split('/').at(-2);
+
+  const goto = (name) => page.getByRole('link', { name, exact: true }).click();
+  const expectWayIn = async (stage) => {
+    for (const view of ['Join', 'Control', 'Report']) {
+      await goto(view);
+      const qr = page.locator('img.qr');
+      await expect(qr, `${view}, ${stage}: QR code`).toBeVisible();
+      // Visible is not loaded: wait for the image itself, not a fixed time.
+      await expect
+        .poll(() => qr.evaluate((el) => el.naturalWidth), { message: `${view}, ${stage}: QR loads` })
+        .toBeGreaterThan(0);
+      await expect(page.locator('body'), `${view}, ${stage}: session code`).toContainText(code);
+    }
+  };
+
+  await expectWayIn('before the first bout');
+  await goto('Control');
+  await page.getByRole('button', { name: 'Open 1st bout (pre)' }).click();
+  await expectWayIn('during the first bout');
+  await goto('Control');
+  await page.getByRole('button', { name: 'Halt submission' }).click();
+  await expectWayIn('between the bouts');
+  await goto('Control');
+  await page.getByRole('button', { name: 'Open 2nd bout (post)' }).click();
+  await expectWayIn('during the second bout');
+  await goto('Control');
+  await page.getByRole('button', { name: 'Halt submission' }).click();
+  await expectWayIn('after the last bout');
+
+  await ctx.close();
+});
+
+test('the code stays full size while a word cloud is asked', async ({ browser }) => {
+  // The cloud opens a course, while most of the room is still getting in.
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
+  const page = await ctx.newPage();
+  await loginAs(page, 'teacher');
+  await page.waitForURL('**/teacher');
+
+  const quiz = await newQuiz(page, 'Cloud QR quiz');
+  await quiz.locator('details').first().locator('summary').click();
+  await quiz.locator('textarea[name="qtext"]').fill('What do you expect to learn?');
+  await quiz.getByLabel('Word cloud').check();
+  await quiz.getByRole('button', { name: 'Save question' }).click();
+  await expect(quiz.getByText('What do you expect to learn?').first()).toBeVisible();
+  await addQuestion(quiz, 'Which aligns locally', ['a', 'b']);
+  await quiz.getByRole('button', { name: 'Run session ▶' }).click();
+  await page.waitForURL('**/teacher/session/*/join');
+
+  await page.getByRole('link', { name: 'Control', exact: true }).click();
+  await page.getByRole('button', { name: 'Open for words' }).click();
+  await page.getByRole('link', { name: 'Join', exact: true }).click();
+
+  await expect(page.locator('app-question-panel')).toContainText('What do you expect to learn?');
+  const qr = page.locator('img.qr');
+  await expect(qr).toBeVisible();
+  expect((await qr.boundingBox()).width).toBeGreaterThan(300);
+  await expect(page.locator('.aside')).toContainText('or enter code');
+
+  // Once the cloud is halted the class moves on, and the code steps aside.
+  await page.getByRole('link', { name: 'Control', exact: true }).click();
+  await page.getByRole('button', { name: 'Halt submission' }).click();
+  await page.getByRole('button', { name: 'Open 1st bout (pre)' }).click();
+  await page.getByRole('link', { name: 'Join', exact: true }).click();
+  await expect(page.locator('app-question-panel')).toContainText('Which aligns locally');
+  expect((await page.locator('img.qr').boundingBox()).width).toBeLessThan(200);
 
   await ctx.close();
 });

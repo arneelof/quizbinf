@@ -3,6 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, computed_field, model_validator
 
 from .markdown import render as render_markdown
+from .markdown import render_inline
 from .models import Phase, QuestionKind, QuestionMode, Role
 
 
@@ -96,6 +97,8 @@ class QuestionIn(BaseModel):
     choices: list[ChoiceIn] = []
     settings: QuestionSettings | None = None
     mode: QuestionMode = QuestionMode.twice
+    #: Why the answer is right; Markdown. Teacher-facing only.
+    explanation: str = ""
 
     @model_validator(mode="after")
     def valid_for_kind(self) -> "QuestionIn":
@@ -126,6 +129,8 @@ class QuestionEdit(BaseModel):
     mode: QuestionMode | None = None
     kind: QuestionKind | None = None
     settings: QuestionSettings | None = None
+    #: Why the answer is right; Markdown. Teacher-facing only.
+    explanation: str | None = None
 
 
 class QuestionOrder(BaseModel):
@@ -142,11 +147,24 @@ class QuizIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
 
 
+class QuizCopyIn(BaseModel):
+    """The new quiz's title; blank takes the old one."""
+
+    title: str | None = Field(default=None, max_length=200)
+
+
 class ChoiceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     position: int
     text: str
+
+    @computed_field
+    @property
+    def text_html(self) -> str:
+        """The choice rendered from Markdown and sanitised, as question text is:
+        a formula or a figure is as likely in an answer as in the question."""
+        return render_inline(self.text)
 
 
 class ChoiceTeacherOut(ChoiceOut):
@@ -180,12 +198,21 @@ class QuestionTeacherOut(QuestionOut):
     choices: list[ChoiceTeacherOut]
     settings: dict = Field(default_factory=dict, validation_alias="config")
     graded: bool = True
+    # Here and not on QuestionOut: the student state uses that one, and an
+    # explanation names the right answer.
+    explanation: str = ""
+
+    @computed_field
+    @property
+    def explanation_html(self) -> str:
+        return render_markdown(self.explanation) if self.explanation else ""
 
 
 class QuizOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     title: str
+    archived_at: datetime | None = None
     questions: list[QuestionTeacherOut]
 
 
@@ -284,6 +311,28 @@ class ComparisonOut(BaseModel):
     # `service.round_result` per phase, for every kind; None until it has run.
     pre_result: dict | None = None
     post_result: dict | None = None
+
+
+class QuestionResultOut(QuestionOut):
+    """A finished question for a student's phone: choices marked, and no
+    explanation, which the teacher gets from two students in class."""
+
+    choices: list[ChoiceTeacherOut]
+
+
+class MyResultOut(BaseModel):
+    """One finished question as a student sees it on their phone.
+
+    The correct choice is here, unlike in `SessionState`, because a question
+    appears only once its second bout has been halted, which is when the
+    Report view marks it too.
+    """
+
+    question: QuestionResultOut
+    pre: dict[int, int]  # choice_id -> number of answers
+    post: dict[int, int]
+    my_pre: int | None
+    my_post: int | None
 
 
 class ParticipantsOut(BaseModel):

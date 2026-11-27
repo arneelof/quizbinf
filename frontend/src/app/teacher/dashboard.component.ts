@@ -1,10 +1,12 @@
-import { Component, OnInit, signal } from '@angular/core';
+import { DatePipe } from '@angular/common';
+import { Component, OnInit, computed, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
 
 import { ApiService } from '../api.service';
 import {
   CanvasCourse,
+  ImportReport,
   Question,
   Quiz,
   RosterStatus,
@@ -12,6 +14,7 @@ import {
   describeKind,
   numberAnswer,
 } from '../models';
+import { MarkdownHtmlDirective } from '../md-html.directive';
 import {
   QuestionDraft,
   QuestionEditorComponent,
@@ -22,7 +25,7 @@ import {
 @Component({
   selector: 'app-teacher-dashboard',
   standalone: true,
-  imports: [FormsModule, QuestionEditorComponent],
+  imports: [DatePipe, FormsModule, MarkdownHtmlDirective, QuestionEditorComponent],
   template: `
     <div class="wrap">
       @if (ephemeralStorage()) {
@@ -49,7 +52,14 @@ import {
           <a class="download" [href]="semesterCsvUrl()" download>Download CSV</a>
           <span class="note">a spreadsheet to read — not the Canvas file</span>
         </div>
-        <p class="note">Leave the dates empty for everything.</p>
+        <p class="note">
+          Leave the dates empty for everything. Lectures from archived quizzes
+          are left out of both files unless
+          <label class="inline">
+            <input type="checkbox" [(ngModel)]="reportArchived" name="archived" />
+            included
+          </label>.
+        </p>
 
         <p class="note">
           <strong>For the Canvas gradebook:</strong> the second file below is
@@ -178,6 +188,13 @@ import {
                been synced keeps working after the token is removed, and
                removing it is the recommended thing to do. Hiding this made a
                correctly configured deployment look broken. -->
+          @if (status.current_course_id) {
+            <p class="note">
+              The Canvas files use course <strong>{{ status.current_course_id }}</strong>,
+              {{ status.course_pinned ? 'as set by CANVAS_COURSE_ID' : 'the one synced most recently' }}.
+              For a new course, sync it here and the files follow.
+            </p>
+          }
           @if (status.courses.length) {
             <table class="synced">
               <tr><th>Course</th><th>Students</th><th>Last synced</th></tr>
@@ -204,12 +221,20 @@ import {
         <button [disabled]="!newTitle.trim()">Create</button>
       </form>
 
-      @for (quiz of quizzes(); track quiz.id) {
+      @for (quiz of activeQuizzes(); track quiz.id) {
         <section class="quiz">
           <header>
             <h2>{{ quiz.title }}</h2>
             <span class="quiz-actions">
               <button type="button" class="small" (click)="renameQuiz(quiz)">Rename</button>
+              <button
+                type="button"
+                class="small archive"
+                (click)="archiveQuiz(quiz)"
+                title="Hide it from this list and from the term reports. Deletes nothing."
+              >
+                Archive
+              </button>
               <button type="button" class="small danger" (click)="deleteQuiz(quiz)">Delete quiz</button>
             </span>
             <span class="run">
@@ -258,7 +283,7 @@ import {
                     <!-- The qtext class is what the global rules for rendered
                          question Markdown key on; without it a figure here
                          draws at its natural pixel size. -->
-                    <span class="qtext" [innerHTML]="q.text_html"></span>
+                    <span class="qtext" [mdHtml]="q.text_html"></span>
                     <span class="q-actions">
                       <button
                         type="button"
@@ -287,9 +312,10 @@ import {
                   @if (describe(q)) { <p class="kind">{{ describe(q) }}</p> }
                   <ul>
                     @for (c of q.choices; track c.id) {
-                      <li [class.correct]="revealed()[q.id] && c.is_correct">
-                        {{ c.text }}
-                      </li>
+                      <li
+                        [class.correct]="revealed()[q.id] && c.is_correct"
+                        [mdHtml]="c.text_html"
+                      ></li>
                     }
                   </ul>
                   @if (revealed()[q.id] && answerOf(q)) { <p class="kind correct">Answer: {{ answerOf(q) }}</p> }
@@ -314,8 +340,149 @@ import {
               [error]="formError"
               (save)="addQuestion(quiz)"
             />
+
+            <!-- Many questions at once, in the format the Markdown handout
+                 writes. Checked before anything is stored, so the teacher sees
+                 what will come in and why anything is refused. -->
+            <div class="import">
+              <!-- The help link sits outside the label: a click inside a file
+                   input's label also opens the file chooser. -->
+              <div class="pick-head">
+                <span id="import-label-{{ quiz.id }}">Or import questions from a Markdown file</span>
+                <button type="button" class="link" (click)="formatHelp.showModal()">
+                  What should the file look like?
+                </button>
+              </div>
+              <label class="pick">
+                <input
+                  [attr.aria-labelledby]="'import-label-' + quiz.id"
+                  type="file"
+                  multiple
+                  accept=".md,.markdown,.txt,image/png,image/jpeg,image/gif,image/webp"
+                  (change)="checkImport(quiz, $event)"
+                />
+              </label>
+              <span class="import-hint">
+                One <code>.md</code> file: <code>## 1.</code> per question, the text, then
+                <code>- [ ]</code>/<code>- [x]</code> choices with exactly one
+                <code>[x]</code>, then an optional <code>&gt;</code> explanation. Figures it
+                names may be chosen with it; any left out can be added when editing.
+              </span>
+              @if (importFor() === quiz.id) {
+                @if (importError(); as msg) {
+                  <p class="error">{{ msg }}</p>
+                }
+                @if (importReport(); as r) {
+                  <div class="import-report">
+                    @for (note of r.notes; track note) {
+                      <p class="error">{{ note }}</p>
+                    }
+                    <ol>
+                      @for (q of r.questions; track $index) {
+                        <li [class.refused]="!q.ok">
+                          <span class="verdict">{{ q.ok ? '✓' : '✗' }}</span>
+                          <span class="q-head">{{ q.heading || 'Question ' + (q.number ?? $index + 1) }}</span>
+                          @if (q.ok) {
+                            <span class="meta">
+                              {{ q.choices.length }} choices{{ q.has_explanation ? ', explanation' : '' }}
+                            </span>
+                          }
+                          @for (e of q.errors; track e) {
+                            <div class="why">{{ e }}</div>
+                          }
+                          @for (w of q.warnings; track w) {
+                            <div class="warn">{{ w }}</div>
+                          }
+                        </li>
+                      }
+                    </ol>
+                    @if (r.dry_run) {
+                      <p>
+                        {{ r.accepted }} to import{{ r.refused ? ', ' + r.refused + ' refused' : '' }}.
+                        @if (r.refused) { Fix the refused ones in the file and import them again later. }
+                      </p>
+                      <button (click)="runImport(quiz)" [disabled]="!r.accepted || importing()">
+                        Import {{ r.accepted }} question{{ r.accepted === 1 ? '' : 's' }}
+                      </button>
+                      <button type="button" class="cancel" (click)="clearImport()">Cancel</button>
+                    } @else {
+                      <p>
+                        Imported {{ r.imported }} question{{ r.imported === 1 ? '' : 's' }}{{ r.refused ? '; ' + r.refused + ' refused, listed above' : '' }}.
+                      </p>
+                      <button type="button" (click)="clearImport()">Done</button>
+                    }
+                  </div>
+                }
+              }
+            </div>
           </details>
         </section>
+      }
+
+      <!-- The import format, one click from the file picker. -->
+      <dialog #formatHelp class="format-help" (click)="$event.target === formatHelp && formatHelp.close()">
+        <h3>Importing questions from Markdown</h3>
+        <p>One <code>.md</code> file, saved as UTF-8. Each question looks like this:</p>
+        <pre>## 1. Local alignment
+
+Which algorithm finds the optimal **local** alignment?
+Markdown works: $S = \\log_2 p/q$, &#96;code&#96;, lists, tables.
+
+- [ ] Needleman-Wunsch
+- [x] Smith-Waterman
+- [ ] BLAST
+
+&gt; Why the answer is right (optional).
+&gt; Shown after the second bout, never on phones.</pre>
+        <ul>
+          <li>Every question starts with a <code>##</code> heading. The number is optional;
+            a title after it becomes the question's bold first line.</li>
+          <li>The question text comes first and must not be empty.</li>
+          <li>Then at least two choices, each <code>- [ ]</code> or <code>- [x]</code>,
+            with <strong>exactly one</strong> <code>[x]</code>.</li>
+          <li>After the choices, only an optional explanation as <code>&gt;</code> lines.</li>
+          <li>A <code>#</code> title line at the top is allowed and ignored.</li>
+          <li>Figures: <code>![](name.png)&#123;width=60%&#125;</code>. Choose the image files
+            together with the <code>.md</code>; any not chosen are left out, and can be
+            added when editing.</li>
+        </ul>
+        <p>
+          A question that breaks a rule is refused with the reason, and the others are still
+          imported. Nothing is stored until you confirm. The Markdown handout downloaded
+          <em>with answers</em> is in this format, so a quiz can be exported, edited and
+          imported again.
+        </p>
+        <button type="button" (click)="formatHelp.close()">Close</button>
+      </dialog>
+
+      @if (archivedQuizzes().length) {
+        <details class="archived">
+          <summary>Archived quizzes ({{ archivedQuizzes().length }})</summary>
+          <p class="note">
+            Put away with their questions, lectures and answers intact, and left
+            out of the term reports. Copy one to reuse its questions in a new
+            course: the copy starts with no lectures.
+          </p>
+          @if (archiveError(); as msg) {
+            <p class="error">{{ msg }}</p>
+          }
+          <ul>
+            @for (quiz of archivedQuizzes(); track quiz.id) {
+              <li>
+                <span class="title">{{ quiz.title }}</span>
+                <span class="meta">
+                  {{ quiz.questions.length }}
+                  {{ quiz.questions.length === 1 ? 'question' : 'questions' }} · archived
+                  {{ quiz.archived_at | date: 'mediumDate' }}
+                </span>
+                <span class="quiz-actions">
+                  <button type="button" (click)="copyQuiz(quiz)">Copy into new quiz</button>
+                  <button type="button" (click)="restoreQuiz(quiz)">Restore</button>
+                </span>
+              </li>
+            }
+          </ul>
+        </details>
       }
     </div>
   `,
@@ -343,6 +510,36 @@ import {
                      border: 1px solid #46178f; }
       header .compete { background: #46178f; color: #fff; border: none; border-radius: 0; }
       header .game select { border: none; background: #f1ebfa; color: #46178f; padding: 0 0.3rem; }
+      .import { margin-top: 1rem; padding-top: 0.8rem; border-top: 1px dashed #ddd; }
+      .import .pick-head { font-weight: 600; margin-bottom: 0.3rem; }
+      .import .pick { display: block; }
+      .import .import-hint { display: block; font-size: 0.8rem; color: #666; margin-top: 0.3rem; }
+      .import-report ol { padding-left: 2rem; }
+      .link { background: none; border: none; padding: 0; margin-left: 0.4rem; color: #2c7a51;
+              text-decoration: underline; cursor: pointer; font: inherit; font-weight: 400;
+              font-size: 0.85rem; }
+      .format-help { max-width: 40rem; border: 1px solid #ccc; border-radius: 8px; padding: 1.2rem; }
+      .format-help::backdrop { background: rgba(0, 0, 0, 0.35); }
+      .format-help h3 { margin-top: 0; }
+      .format-help pre { background: #f6f6f6; padding: 0.7rem; border-radius: 6px; overflow-x: auto;
+                         font-size: 0.85rem; }
+      .format-help li { margin: 0.3rem 0; font-size: 0.92rem; }
+      .import-report li { margin: 0.3rem 0; }
+      .import-report .verdict { color: #2c7a51; font-weight: 700; margin-right: 0.3rem; }
+      .import-report li.refused .verdict { color: #c0392b; }
+      .import-report .meta { color: #666; font-size: 0.85rem; margin-left: 0.4rem; }
+      .import-report .why { color: #c0392b; font-size: 0.85rem; }
+      .import-report .warn { color: #8a6d1d; font-size: 0.85rem; }
+      .quiz-actions .archive { color: #555; }
+      .inline { display: inline-flex; align-items: center; gap: 0.2rem; }
+      .archived { border: 1px solid #ddd; border-radius: 8px; padding: 0.6rem 1rem; margin: 1.5rem 0; }
+      .archived summary { cursor: pointer; font-weight: 600; }
+      .archived .note { font-size: 0.85rem; color: #666; }
+      .archived ul { list-style: none; padding: 0; margin: 0; }
+      .archived li { display: flex; flex-wrap: wrap; gap: 0.3rem 0.8rem; align-items: center;
+                     padding: 0.5rem 0; border-top: 1px solid #eee; }
+      .archived .title { font-weight: 600; flex: 1 1 12rem; }
+      .archived .meta { color: #666; font-size: 0.85rem; }
       li.correct { font-weight: 600; color: #2c7; }
       .reveal { font-size: 0.75rem; padding: 0.15rem 0.45rem; margin-top: 0.2rem;
                 color: #777; background: none; }
@@ -366,6 +563,22 @@ import {
 })
 export class TeacherDashboardComponent implements OnInit {
   quizzes = signal<Quiz[]>([]);
+  /** The quizzes in use; archived ones are listed apart, collapsed. */
+  activeQuizzes = computed(() => this.quizzes().filter((q) => !q.archived_at));
+  archivedQuizzes = computed(() =>
+    this.quizzes()
+      .filter((q) => !!q.archived_at)
+      .sort((a, b) => (b.archived_at ?? '').localeCompare(a.archived_at ?? '')),
+  );
+  archiveError = signal('');
+  /** The quiz whose import panel is in use, and what the server made of the file. */
+  importFor = signal<number | null>(null);
+  importReport = signal<ImportReport | null>(null);
+  importError = signal('');
+  importing = signal(false);
+  private importFiles: File[] = [];
+  /** Whether the term reports should count lectures from archived quizzes. */
+  reportArchived = false;
   newTitle = '';
   /** Seconds per question for a competition started from here. */
   gameSeconds = 20;
@@ -425,6 +638,7 @@ export class TeacherDashboardComponent implements OnInit {
   private blankDraft(): QuestionDraft {
     return {
       text: '',
+      explanation: '',
       mode: 'twice',
       kind: 'choice',
       settings: {},
@@ -493,7 +707,11 @@ export class TeacherDashboardComponent implements OnInit {
   }
 
   semesterCsvUrl(): string {
-    return this.api.semesterParticipationCsvUrl(this.reportFrom, this.reportTo);
+    return this.api.semesterParticipationCsvUrl(
+      this.reportFrom,
+      this.reportTo,
+      this.reportArchived,
+    );
   }
 
   backupUrl(): string {
@@ -506,6 +724,7 @@ export class TeacherDashboardComponent implements OnInit {
       this.reportTo,
       this.canvasAssignment.trim(),
       this.canvasThreshold,
+      this.reportArchived,
     );
   }
 
@@ -527,6 +746,7 @@ export class TeacherDashboardComponent implements OnInit {
     this.editError.set('');
     this.editDraft = {
       text: q.text,
+      explanation: q.explanation ?? '',
       mode: q.mode ?? 'twice',
       kind: q.kind ?? 'choice',
       settings: { ...(q.settings ?? {}) },
@@ -559,6 +779,7 @@ export class TeacherDashboardComponent implements OnInit {
         mode: this.editDraft.mode,
         kind: this.editDraft.kind,
         settings: questionSettings(this.editDraft),
+        explanation: this.editDraft.explanation.trim(),
       })
       .subscribe({
         next: () => {
@@ -660,6 +881,7 @@ export class TeacherDashboardComponent implements OnInit {
         mode: this.draft.mode,
         kind: this.draft.kind,
         settings: questionSettings(this.draft),
+        explanation: this.draft.explanation.trim(),
       })
       .subscribe({
         next: () => {
@@ -671,6 +893,74 @@ export class TeacherDashboardComponent implements OnInit {
             ? `Could not save: ${typeof err.error.detail === 'string' ? err.error.detail : 'check the question.'}`
             : 'Could not save the question.'),
       });
+  }
+
+  /** Check a Markdown file before importing anything from it. */
+  checkImport(quiz: Quiz, event: Event): void {
+    const input = event.target as HTMLInputElement;
+    this.importFiles = Array.from(input.files ?? []);
+    input.value = ''; // so choosing the same, corrected file again re-checks it
+    this.importFor.set(quiz.id);
+    this.importReport.set(null);
+    this.importError.set('');
+    if (!this.importFiles.length) return;
+    this.api.importQuestions(quiz.id, this.importFiles, true).subscribe({
+      next: (r) => this.importReport.set(r),
+      error: (err) => this.importError.set(err?.error?.detail ?? 'Could not read that file.'),
+    });
+  }
+
+  runImport(quiz: Quiz): void {
+    this.importing.set(true);
+    this.api.importQuestions(quiz.id, this.importFiles, false).subscribe({
+      next: (r) => {
+        this.importReport.set(r);
+        this.importing.set(false);
+        this.reload();
+      },
+      error: (err) => {
+        this.importError.set(err?.error?.detail ?? 'The import failed; nothing was added.');
+        this.importing.set(false);
+      },
+    });
+  }
+
+  clearImport(): void {
+    this.importFor.set(null);
+    this.importReport.set(null);
+    this.importError.set('');
+    this.importFiles = [];
+  }
+
+  /**
+   * Put a quiz away at the end of a course. Reversible and destroys nothing,
+   * so it asks no confirmation: Restore is one click away in the list below.
+   */
+  archiveQuiz(quiz: Quiz): void {
+    this.archiveError.set('');
+    this.api.archiveQuiz(quiz.id).subscribe({
+      next: () => this.reload(),
+      error: () => this.archiveError.set('Could not archive that quiz.'),
+    });
+  }
+
+  restoreQuiz(quiz: Quiz): void {
+    this.archiveError.set('');
+    this.api.restoreQuiz(quiz.id).subscribe({
+      next: () => this.reload(),
+      error: () => this.archiveError.set('Could not restore that quiz.'),
+    });
+  }
+
+  /** Reuse an archived quiz's questions in a new course, without its lectures. */
+  copyQuiz(quiz: Quiz): void {
+    const title = window.prompt('Title of the new quiz', quiz.title);
+    if (title === null) return;
+    this.archiveError.set('');
+    this.api.copyQuiz(quiz.id, title.trim()).subscribe({
+      next: () => this.reload(),
+      error: () => this.archiveError.set('Could not copy that quiz.'),
+    });
   }
 
   /** A Kahoot-style run: straight to the projected game screen. */

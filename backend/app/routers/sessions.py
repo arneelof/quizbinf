@@ -43,6 +43,7 @@ from ..schemas import (
     HistogramOut,
     LeaderboardOut,
     LiveCountOut,
+    MyResultOut,
     NicknameIn,
     OpenRoundIn,
     ParticipantsOut,
@@ -204,6 +205,13 @@ def create_session(
     quiz = db.get(Quiz, quiz_id)
     if quiz is None or not access.can_manage(quiz, teacher):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Quiz not found")
+    if quiz.archived_at is not None:
+        # Its lectures are left out of the term reports, so a lecture run from
+        # it would silently count for nobody. Copy it, or restore it first.
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This quiz is archived. Copy it into a new quiz, or restore it, to run it.",
+        )
     with writing(db):
         session = QuizSession(
             quiz_id=quiz.id,
@@ -552,7 +560,8 @@ def session_canvas_readiness(
     other view on this page.
     """
     session = _named_session(db, code, teacher)
-    return service.canvas_match_summary(db, session, course_id or settings.canvas_course_id)
+    course = course_id or service.current_course_id(db, settings.canvas_course_id)
+    return service.canvas_match_summary(db, session, course)
 
 
 @router.get("/{code}/canvas-participation.csv", include_in_schema=False)
@@ -576,7 +585,7 @@ def session_canvas_participation_csv(
     restricted to the session's own owner.
     """
     session = _named_session(db, code, teacher)
-    course = course_id or settings.canvas_course_id
+    course = course_id or service.current_course_id(db, settings.canvas_course_id)
     report = service.session_canvas_participation(db, session, course, threshold)
     column = assignment or f"{report['title']} {report['date']}"
 
@@ -802,6 +811,26 @@ def session_state(
     if not access.is_staff(session, user):
         service.record_participant(db, session, user)
     return _state(db, session, user)
+
+
+@router.get("/{code}/my-results", response_model=list[MyResultOut])
+def my_results(
+    code: str,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> list[dict]:
+    """The questions this lecture has finished, for the student's phone.
+
+    Each with the student's own two answers and the class's distribution
+    before and after the discussion, newest first. A question is listed only
+    once its second bout is halted; see `service.my_results`.
+    """
+    session = _session_by_code(db, code)
+    # `_member`, not `current_user`: an anonymous session's students are guests.
+    user = _member(request, response, db, settings, session)
+    return service.my_results(db, session, user)
 
 
 @router.post("/{code}/answers")

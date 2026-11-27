@@ -1,6 +1,7 @@
 import { Component } from '@angular/core';
 
 import { Question, describeKind } from '../models';
+import { MarkdownHtmlDirective } from '../md-html.directive';
 import { SessionFeed } from './session-feed.service';
 
 /**
@@ -14,19 +15,20 @@ import { SessionFeed } from './session-feed.service';
 @Component({
   selector: 'app-question-panel',
   standalone: true,
+  imports: [MarkdownHtmlDirective],
   template: `
     @if (feed.currentQuestion(); as q) {
       <section class="panel">
         <p class="stage" [class.open]="stageIsOpen()">{{ label() }}</p>
         <div class="qtext">
           <span class="num">{{ q.position + 1 }}.</span>
-          <span [innerHTML]="q.text_html"></span>
+          <span [mdHtml]="q.text_html"></span>
         </div>
         @if (describe(q)) { <p class="kind">{{ describe(q) }}</p> }
         @if (q.kind === 'point' && q.image_url) { <img class="fig" [src]="q.image_url" alt="" /> }
         <ol class="choices">
           @for (c of q.choices; track c.id) {
-            <li>{{ c.text }}</li>
+            <li [mdHtml]="c.text_html"></li>
           }
         </ol>
       </section>

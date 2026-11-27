@@ -40,7 +40,9 @@ function q(id: number, text: string, options: string[]): Question {
     mode: 'once',
     graded: true,
     // The first option is the right one; the order is shuffled per question below.
-    choices: options.map((t, i) => ({ id: id * 10 + i, position: i, text: t, is_correct: i === 0 })),
+    choices: options.map((t, i) => ({
+      id: id * 10 + i, position: i, text: t, text_html: t, is_correct: i === 0,
+    })),
   };
 }
 

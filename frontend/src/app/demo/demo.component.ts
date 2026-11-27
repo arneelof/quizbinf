@@ -22,7 +22,9 @@ function q(id: number, kind: QuestionKind, text: string, extra: Partial<Question
 }
 
 function choices(texts: string[], correct: number[] = []) {
-  return texts.map((text, i) => ({ id: i + 1, position: i, text, is_correct: correct.includes(i) }));
+  return texts.map((text, i) => ({
+    id: i + 1, position: i, text, text_html: text, is_correct: correct.includes(i),
+  }));
 }
 
 /** `counts[i]` classmates pick choice i + 1. */

@@ -11,7 +11,9 @@ export interface Choice {
   id: number;
   position: number;
   text: string;
-  is_correct?: boolean; // present only in teacher views
+  /** `text` rendered from Markdown and sanitised server-side; bind this. */
+  text_html: string;
+  is_correct?: boolean; // teacher views, and a student's finished questions
 }
 
 /**
@@ -147,6 +149,9 @@ export interface Question {
   /** `text` rendered and sanitised server-side; bind this for display. */
   text_html: string;
   image_url: string | null;
+  /** Teacher views only: why the answer is right, and the same rendered. */
+  explanation?: string;
+  explanation_html?: string;
   choices: Choice[];
   /** Optional so mocks that predate modes keep compiling; absent means `twice`. */
   mode?: QuestionMode;
@@ -160,6 +165,8 @@ export interface Question {
 export interface Quiz {
   id: number;
   title: string;
+  /** Set once the quiz is put away at the end of a course; null while in use. */
+  archived_at?: string | null;
   questions: Question[];
 }
 
@@ -328,6 +335,15 @@ export interface Comparison {
   post_result?: RoundResult | null;
 }
 
+/** A finished question as a student sees it on their phone: counts only. */
+export interface MyResult {
+  question: Question;
+  pre: Record<number, number>;
+  post: Record<number, number>;
+  my_pre: number | null;
+  my_post: number | null;
+}
+
 export interface QuizSession {
   id: number;
   code: string;
@@ -347,6 +363,7 @@ export interface ChoiceInput {
 export interface QuestionInput {
   text: string;
   image_url: string | null;
+  explanation: string;
   choices: ChoiceInput[];
   mode?: QuestionMode;
   kind?: QuestionKind;
@@ -390,6 +407,10 @@ export interface RosterStatus {
   canvas_configured: boolean;
   canvas_base_url: string;
   courses: SyncedCourse[];
+  /** The course the Canvas files use; null until anything is synced. */
+  current_course_id?: number | null;
+  /** True when CANVAS_COURSE_ID fixes it, false when it is the last one synced. */
+  course_pinned?: boolean;
 }
 
 export interface SyncSummary {
@@ -403,6 +424,7 @@ export interface SyncSummary {
 export interface QuestionEditInput {
   text: string;
   image_url: string | null;
+  explanation: string;
   choices: ChoiceEditInput[];
   mode?: QuestionMode;
   kind?: QuestionKind;
@@ -411,10 +433,32 @@ export interface QuestionEditInput {
 
 /** Whether this lecture's Canvas file can be imported — see api.service. */
 export interface CanvasReadiness {
-  course_id: number;
+  /** Null when no course is configured and nothing has been synced yet. */
+  course_id: number | null;
   students: number;
   matched: number;
   unmatched: string[];
   roster_students: number;
   synced_at: string | null;
+}
+
+/** What a Markdown import found, question by question. */
+export interface ImportReport {
+  title: string | null;
+  notes: string[];
+  unused_figures: string[];
+  dry_run: boolean;
+  accepted: number;
+  refused: number;
+  imported: number;
+  questions: {
+    number: number | null;
+    heading: string;
+    ok: boolean;
+    errors: string[];
+    warnings: string[];
+    text_html: string;
+    choices: { text_html: string; is_correct: boolean }[];
+    has_explanation: boolean;
+  }[];
 }

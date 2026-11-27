@@ -2,9 +2,11 @@ import { Component, OnDestroy, OnInit, signal } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
 
 import { ApiService } from '../api.service';
+import { MarkdownHtmlDirective } from '../md-html.directive';
 import { AuthService } from '../auth.service';
 import {
   AnswerInput,
+  MyResult,
   Question,
   QuestionKind,
   SessionState,
@@ -44,6 +46,7 @@ const RETRYABLE_STATUSES = [0, 502, 503, 504];
   selector: 'app-student-session',
   standalone: true,
   imports: [
+    MarkdownHtmlDirective,
     ResultViewComponent,
     AnswerTilesComponent,
     CountdownBarComponent,
@@ -76,7 +79,7 @@ const RETRYABLE_STATUSES = [0, 502, 503, 504];
                   : 'Answer again after discussion'
             }}
           </p>
-          <div class="qtext" [innerHTML]="s.question.text_html"></div>
+          <div class="qtext" [mdHtml]="s.question.text_html"></div>
           @if (s.question.image_url && kind(s.question) !== 'point') {
             <img [src]="s.question.image_url" alt="" />
           }
@@ -97,7 +100,7 @@ const RETRYABLE_STATUSES = [0, 502, 503, 504];
                     [class.selected]="selected() === c.id"
                     (click)="answer(c.id)"
                   >
-                    {{ c.text }}
+                    <span class="choice-md" [mdHtml]="c.text_html"></span>
                   </button>
                 }
               </div>
@@ -108,7 +111,8 @@ const RETRYABLE_STATUSES = [0, 502, 503, 504];
                 @for (c of s.question.choices; track c.id) {
                   <button class="choice" [class.selected]="picks().includes(c.id)"
                           (click)="togglePick(c.id)">
-                    <span class="box">{{ picks().includes(c.id) ? '☑' : '☐' }}</span> {{ c.text }}
+                    <span class="box">{{ picks().includes(c.id) ? '☑' : '☐' }}</span>
+                    <span class="choice-md" [mdHtml]="c.text_html"></span>
                   </button>
                 }
               </div>
@@ -201,7 +205,7 @@ const RETRYABLE_STATUSES = [0, 502, 503, 504];
         } @else {
           @if (s.closed_round_result && s.closed_round_question && !isBars(s.closed_round_question)) {
             <p class="phase">Results</p>
-            <div class="qtext" [innerHTML]="s.closed_round_question.text_html"></div>
+            <div class="qtext" [mdHtml]="s.closed_round_question.text_html"></div>
             <app-result-view
               [question]="s.closed_round_question"
               [pre]="s.closed_round?.phase === 'post' ? (s.closed_round_pre_result ?? null) : s.closed_round_result"
@@ -210,11 +214,11 @@ const RETRYABLE_STATUSES = [0, 502, 503, 504];
             />
           } @else if (s.closed_round_histogram && s.closed_round_question) {
             <p class="phase">Results</p>
-            <div class="qtext" [innerHTML]="s.closed_round_question!.text_html"></div>
+            <div class="qtext" [mdHtml]="s.closed_round_question!.text_html"></div>
             <div class="hist">
               @for (c of s.closed_round_question!.choices; track c.id) {
                 <div class="row" [class.mine]="selected() === c.id || mine().includes(c.id)">
-                  <span class="label">{{ c.text }}</span>
+                  <span class="label choice-md" [mdHtml]="c.text_html"></span>
                   <!-- After a second round, both are shown: first above, second below. -->
                   @if (s.closed_round_pre_histogram; as pre) {
                     <span class="bar-line">
@@ -245,6 +249,48 @@ const RETRYABLE_STATUSES = [0, 502, 503, 504];
             </p>
           } @else {
             <p class="waiting">Waiting for the teacher to open a question…</p>
+          }
+          @if (results().length) {
+            <section class="results">
+              <h3>Finished questions</h3>
+              @for (r of results(); track r.question.id; let first = $first) {
+                <details class="result" [open]="first">
+                  <summary>
+                    <span class="arrow">▸</span>
+                    <div class="rq" [mdHtml]="r.question.text_html"></div>
+                  </summary>
+                  <p class="legend">
+                    <span class="key pre"></span> first answer
+                    <span class="key post"></span> after discussion
+                    <span class="n">{{ total(r.post) }} answered</span>
+                  </p>
+                  @for (c of r.question.choices; track c.id) {
+                    <div class="rchoice" [class.correct]="c.is_correct">
+                      <div class="rlabel">
+                        @if (c.is_correct) {
+                          <span class="tick" title="Correct">✓ </span>
+                        }
+                        <span class="choice-md" [mdHtml]="c.text_html"></span>
+                        @if (r.my_pre === c.id || r.my_post === c.id) {
+                          <span class="rmine">{{ mineLabel(r, c.id) }}</span>
+                        }
+                      </div>
+                      <div class="rbar pre">
+                        <span class="track"><i [style.width.%]="share(r.pre, c.id)"></i></span>
+                        <b>{{ share(r.pre, c.id) }}%</b>
+                      </div>
+                      <div class="rbar post">
+                        <span class="track"><i [style.width.%]="share(r.post, c.id)"></i></span>
+                        <b>{{ share(r.post, c.id) }}%</b>
+                      </div>
+                    </div>
+                  }
+                  @if (r.my_pre === null && r.my_post === null) {
+                    <p class="note">You did not answer this question.</p>
+                  }
+                </details>
+              }
+            </section>
           }
         }
       } @else if (error()) {
@@ -315,6 +361,35 @@ const RETRYABLE_STATUSES = [0, 502, 503, 504];
       .marker { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px;
                 border-radius: 50%; background: rgba(44, 122, 81, 0.75); border: 3px solid #fff;
                 box-shadow: 0 0 0 1px #2c7a51; pointer-events: none; }
+      .results { margin-top: 2rem; }
+      .results h3 { font-size: 1rem; color: #555; }
+      .result { border: 1px solid #ddd; border-radius: 8px; padding: 0.6rem 0.8rem;
+                margin-bottom: 0.8rem; }
+      .result summary { cursor: pointer; font-weight: 600; list-style: none; display: flex;
+                        gap: 0.4rem; align-items: baseline; }
+      .result summary::-webkit-details-marker { display: none; }
+      .arrow { display: inline-block; transition: transform 0.15s; }
+      .result[open] .arrow { transform: rotate(90deg); }
+      .rq { flex: 1; }
+      .legend { font-size: 0.8rem; color: #555; display: flex; gap: 0.4rem;
+                align-items: center; flex-wrap: wrap; }
+      .legend .n { margin-left: auto; }
+      .key { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 2px; }
+      .key.pre, .rbar.pre i { background: #b8c4d6; }
+      .key.post, .rbar.post i { background: #2c7be5; }
+      .rchoice { margin: 0.7rem 0; }
+      .rlabel .rmine { margin-left: 0.3rem; white-space: nowrap; }
+      .rchoice.correct .rlabel { font-weight: 600; }
+      .tick { color: #2c7; }
+      .rmine { font-size: 0.75rem; background: #fff3cd; border: 1px solid #e0c060;
+              border-radius: 4px; padding: 0 0.3rem; font-weight: normal; }
+      .rbar { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.2rem; }
+      .track { flex: 1; height: 0.9rem; background: #f2f2f2; border-radius: 3px;
+               overflow: hidden; }
+      .track i { display: block; height: 100%; }
+      .rbar b { width: 2.6rem; text-align: right; font-size: 0.75rem; font-weight: normal;
+               color: #555; }
+      .note { color: #777; font-size: 0.9rem; }
     `,
   ],
 })
@@ -347,6 +422,11 @@ export class StudentSessionComponent implements OnInit, OnDestroy {
   private standingTimer?: ReturnType<typeof setTimeout>;
   sending = signal(false);
   sendError = signal<string>('');
+  /** Questions whose second bout is halted, newest first. */
+  results = signal<MyResult[]>([]);
+  /** The open round when state last arrived, to notice one being halted. */
+  private lastRound: number | null | undefined = undefined;
+  private resultsTimer?: ReturnType<typeof setTimeout>;
   private code = '';
   private teardown?: () => void;
 
@@ -372,6 +452,7 @@ export class StudentSessionComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.teardown?.();
+    clearTimeout(this.resultsTimer);
     if (this.clock) clearInterval(this.clock);
     clearTimeout(this.standingTimer);
   }
@@ -456,6 +537,41 @@ export class StudentSessionComponent implements OnInit, OnDestroy {
     return total === 0 ? 0 : (this.count(choiceId, hist) / total) * 100;
   }
 
+  /**
+   * Fetch the finished questions, once a round has been halted.
+   *
+   * Every phone in the room learns of the halt from the same SSE event, so
+   * the fetch is spread over a couple of seconds rather than arriving as one
+   * burst; nobody is reading results to the millisecond.
+   */
+  private loadResults(spread: boolean): void {
+    clearTimeout(this.resultsTimer);
+    const fetch = () =>
+      this.api.myResults(this.code).subscribe({
+        next: (r) => this.results.set(r),
+        error: () => {}, // the next halt tries again
+      });
+    if (!spread) {
+      fetch();
+      return;
+    }
+    this.resultsTimer = setTimeout(fetch, Math.random() * 2500);
+  }
+
+  share(counts: Record<number, number>, choiceId: number): number {
+    const total = this.total(counts);
+    return total ? Math.round((100 * (counts[choiceId] ?? 0)) / total) : 0;
+  }
+
+  total(counts: Record<number, number>): number {
+    return Object.values(counts).reduce((a, b) => a + b, 0);
+  }
+
+  mineLabel(r: MyResult, choiceId: number): string {
+    if (r.my_pre === choiceId && r.my_post === choiceId) return 'you, both times';
+    return r.my_pre === choiceId ? 'you, first' : 'you, after discussion';
+  }
+
   private resync(): void {
     this.api.sessionState(this.code).subscribe({
       next: (s) => this.applyState(s),
@@ -473,6 +589,12 @@ export class StudentSessionComponent implements OnInit, OnDestroy {
   }
 
   private applyState(s: SessionState): void {
+    const round = s.open_round?.id ?? null;
+    if (round === null && this.lastRound !== null) {
+      // Arrived, or a round was just halted: the latter may finish a question.
+      this.loadResults(this.lastRound !== undefined);
+    }
+    this.lastRound = round;
     this.receivedAt = Date.now();
     this.state.set(s);
     if (s.competition) this.followCompetition(s);

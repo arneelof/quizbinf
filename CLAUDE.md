@@ -62,9 +62,13 @@ Key product requirements:
   QR code owns the screen; once the first bout opens (`SessionFeed.started()`)
   the question takes that space and the code shrinks to a corner. It shrinks
   rather than disappears because somebody always fails to log in during the
-  scramble and needs a way in mid-lecture. It is deliberately *not* repeated on
-  the Report view: that screen is projected after the fact, the Join view is a
-  click away, and a second code there buys nothing.
+  scramble and needs a way in mid-lecture. **A word cloud keeps it full size**
+  beside the question: the cloud opens a course, while most of the room is
+  still getting in, and a 120-pixel code in a corner is not one anybody scans
+  from the back. **Control and Report carry the small code too**, at every
+  stage: the teacher projects whichever screen is up, and a latecomer should
+  not depend on which one that is. `e2e/lecture-tools.spec.mjs` checks all
+  three views before, during and between the bouts.
 - **The question belongs on the projected screen throughout.** The Join view
   carries `<app-question-panel>`, which shows the question the class is on —
   while students are still scanning, while a bout is open, and while they argue
@@ -93,6 +97,21 @@ Key product requirements:
   from the answerers would publish who answered and, by omission, who did not.
   The drawn names are forced onto the reel so it is a superset by construction
   and the spin can always land.
+- **A finished question goes back to the phones.** Once a question's
+  **second** bout is halted, the student view lists it under *Finished
+  questions*, between rounds: the class's distribution before and after the
+  discussion, the student's own two answers and the correct choice
+  (`GET /api/sessions/{code}/my-results`, `service.my_results`). **Not the
+  explanation**: the teacher has two students explain in class, and a phone
+  that already shows the answer's reasoning would pre-empt them.
+  It is the moment the Report view marks the correct choice, and for the same
+  reason: between the bouts the bars would steer the discussion. Counts only,
+  as everywhere; a student is told their own answers and nobody else's. Word
+  clouds are left out. The `state` payload is unchanged and still omits
+  `is_correct`: the correct choice travels only in this endpoint, and only
+  for questions that are over. Phones fetch it when a round is halted, spread
+  over a couple of seconds so a room does not ask in the same instant.
+  `tests/test_my_results.py`, `e2e/student-results.spec.mjs`.
 - **Pre/post pairing.** Every answer is stored with the round it belongs to
   (`pre` or `post`) so the two distributions can be compared per question.
 - **A word cloud is one of the question kinds** (`QuestionKind.word`, beside
@@ -359,6 +378,22 @@ quizbinf/
   student in the room. Raw HTML in the source is escaped, not passed through.
   The authoring preview renders through the same endpoint
   (`POST /api/markdown/preview`) so it cannot disagree with what students see.
+  **Choices are Markdown too** (`text_html` on every choice, through
+  `render_inline`, which drops the `<p>` from a one-paragraph choice so it sits
+  on the line of a button), so a choice can hold a formula, emphasis or a
+  figure, and the preview shows the choices under the question.
+- **Formulas are LaTeX: `$...$` inline, `$$...$$` on a line of their own.**
+  The server only *marks* them (`mdit_py_plugins.dollarmath` →
+  `<span class="math inline">` / `<div class="math block">` with the TeX as
+  text); nh3 allows `span`/`div` with those classes and nothing else. The
+  browser draws them with KaTeX in `md-html.directive.ts`, which replaces
+  `[innerHTML]` for every question and choice: it runs Angular's sanitiser
+  over the server's HTML first, so the second layer stays, then renders the
+  marked elements. KaTeX is a lazy chunk, loaded only once a formula is on the
+  page, and runs with its default `trust: false`. A dollar followed by a space
+  or closed before a digit is not a formula, so "costs $5 and $10" stays
+  prose. The handouts keep the TeX as written: Markdown carries `$...$`, and
+  the HTML carries the marked spans, unrendered.
 - **Figures are uploaded to the app**, not linked from elsewhere: a question
   must not break because an external host is down mid-lecture. Files land on
   the mounted volume (`<data>/images/`), are teacher-only to upload, capped at
@@ -391,6 +426,40 @@ quizbinf/
   once pasted there, which is to say not at all. The HTML goes through the same
   renderer and sanitiser students saw, so it cannot carry anything the lecture
   did not.
+- **A quiz is archived, never deleted, at the end of a course**
+  (`Quiz.archived_at`). Archiving hides it from the dashboard list (it moves
+  to a collapsed *Archived* section with *Restore*) and **leaves its lectures
+  out of both term reports**, filtered in `sessions_in_range` for the same
+  reason rehearsals are: in the next course's Canvas file, last year's
+  lectures would be lectures none of its students could attend, so every one
+  of them would be marked absent. `?archived=true` brings them back for a
+  late report on the old course. Nothing else changes: questions, lectures
+  and answers stay, and a past lecture's own pages still work by URL. An
+  archived quiz cannot start a lecture (409), since that lecture would count
+  for nobody. *Copy into new quiz* (`POST /api/quizzes/{id}/copy`) is how
+  questions are reused: new question and choice rows, so editing the copy
+  cannot rewrite what earlier students were asked, and no lectures, so none
+  of their answers come along. `tests/test_archive.py`.
+- **Questions can be imported from a Markdown file** (`app/quiz_import.py`,
+  `POST /api/quizzes/{id}/import`), in the format the Markdown handout writes,
+  so a quiz exported *with answers* imports back unchanged: `##` per question
+  (a title after the number becomes a bold first line), the text, then at
+  least two `- [ ]`/`- [x]` choices with exactly one `[x]`, then an optional
+  `>` explanation. A question that breaks a rule is **refused with its reason**
+  and the rest still come in, since the teacher fixes the file rather than a
+  half-guessed question. It is checked first (`dry_run`, the default) and
+  stored only when the teacher confirms. Figures named by a bare filename may
+  be uploaded with the file and go through the same checks as any upload; one
+  that is missing or broken is **left out with a warning** rather than refusing
+  its question, because text comes first and a figure is easily added when
+  editing. The dashboard's *What should the file look like?* popup states the
+  rules. `tests/test_import.py`, `e2e/import.spec.mjs`.
+- **A question may carry an explanation** (`Question.explanation`, Markdown):
+  in the editor, in the Report view only once `revealCorrect()` (folded until
+  opened, since that screen is projected), and in the handouts *with
+  answers*. It is on `QuestionTeacherOut` and deliberately **not** on
+  `QuestionOut`: the student state uses that one, and an explanation names the
+  right answer.
 - **Reordering questions is safe at any time**, unlike deleting one: rounds
   point at question ids, never at positions, so the running order moves and
   nothing else does. `PUT /api/quizzes/{id}/questions/order` takes the
@@ -565,8 +634,8 @@ of it that assumes the identity is proven.
   would publish the roster to anyone who opens the page. The field is instead
   a type-ahead over `GET /api/auth/roster-suggest`, which is deliberately
   grudging: nothing until three characters, prefix rather than substring, at
-  most eight matches, rate-limited per client, and scoped to
-  `CANVAS_COURSE_ID`. This still leaks the roster to anyone patient enough to
+  most eight matches, rate-limited per client, and scoped to the current
+  course (below). This still leaks the roster to anyone patient enough to
   try many prefixes — a smaller hole than handing the class over on page load,
   but a hole, and one more reason to retire this mode. A refusal never says
   who *is* enrolled.
@@ -615,6 +684,14 @@ never reaches a client, and is never logged.
   identifier KTH's own IdP exposes — so a student who authenticates through
   Canvas today and through KTH later stays one person instead of becoming two.
   `login_id` (`shiraza@kth.se`) supplies the display username.
+- **The course in use is the one synced most recently**, unless
+  `CANVAS_COURSE_ID` pins one (`service.current_course_id`). It decides which
+  roster the Canvas files match students against. The setting used to default
+  to one fixed course, so a new term silently matched its students against
+  last year's roster and left their ids blank unless somebody edited the
+  configuration file; syncing the new course is something the teacher does
+  anyway, so it now decides. The dashboard's roster panel says which course is
+  in use and why. `tests/test_current_course.py`.
 - **Email is deliberately not stored.** Canvas returns it; the app never sends
   mail, so keeping it would be personal data held for no reason.
 - The roster is personal data: teacher-only endpoints, and the dashboard shows
@@ -1037,6 +1114,9 @@ alembic upgrade head
 | `PUT /api/quizzes/{id}/questions/order` | teacher | set the running order — the **complete** list of question ids |
 | `GET /api/quizzes/{id}/export.{md,html}?answers=` | teacher | the questions as study material, figures made absolute |
 | `DELETE /api/quizzes/{id}/questions/{qid}` | teacher | delete a question — **409 once it has been asked** |
+| `POST /api/quizzes/{id}/archive`, `…/restore` | teacher | put a quiz away at the end of a course, or bring it back; deletes nothing |
+| `POST /api/quizzes/{id}/copy` | teacher | a new quiz with the same questions and none of the lectures |
+| `POST /api/quizzes/{id}/import?dry_run=` | teacher | add questions from a Markdown file (+ figures); a dry run only reports accepted and refused |
 | `POST /api/sessions?quiz_id=&loadtest=` | teacher | start a lecture session; `loadtest=true` marks a rehearsal, kept out of every attendance report |
 | `POST /api/sessions?quiz_id=&competition=true&time_limit=` | teacher | start a **competition**: one timed round per question, scored, leaderboard of nicknames |
 | `GET /api/sessions/{code}/leaderboard` | teacher | competition ranking over closed rounds — **nicknames only** |
@@ -1053,8 +1133,8 @@ alembic upgrade head
 | `GET /api/sessions/{code}/participation` | teacher | **per-student** correctness (personal data) |
 | `GET /api/sessions/{code}/participation.csv` | teacher | the same as CSV |
 | `GET /api/sessions/{code}/canvas-participation.csv?assignment=&threshold=` | teacher | **one lecture** scored out of one, in Canvas's gradebook-import format |
-| `GET /api/reports/participation[.csv]?from=&to=` | teacher | **end of term:** attendance across every session, yes/no per session, no correctness |
-| `GET /api/reports/canvas-participation.csv?assignment=&threshold=` | teacher | 1 point per lecture where ≥75% of bouts were answered, in Canvas's gradebook-import format |
+| `GET /api/reports/participation[.csv]?from=&to=&archived=` | teacher | **end of term:** attendance across every session, yes/no per session, no correctness |
+| `GET /api/reports/canvas-participation.csv?assignment=&threshold=&archived=` | teacher | 1 point per lecture where ≥75% of bouts were answered, in Canvas's gradebook-import format |
 | `GET /api/roster/status` | teacher | is Canvas configured, and what has been synced |
 | `GET /api/roster/courses` | teacher | Canvas courses the token's owner teaches |
 | `POST /api/roster/sync?course_id=` | teacher | mirror a course's students into the local roster |
@@ -1068,6 +1148,7 @@ alembic upgrade head
 | `GET /api/sessions/{code}/state` | student | full state snapshot (resync) |
 | `GET /api/sessions/{code}/events` | student | SSE state stream |
 | `POST /api/sessions/{code}/answers` | student | submit/change an answer |
+| `GET /api/sessions/{code}/my-results` | student | finished questions: own answers, class counts before/after, correct choice |
 
 ## Decisions made
 
@@ -1121,8 +1202,3 @@ alembic upgrade head
       window. Not built — decide whether it is worth the friction.
 - [ ] **Quiz deletion.** Questions can be created, edited, reordered and
       deleted; deleting a whole quiz is still missing.
-- [ ] Consider showing students the correct answer **on their own phones**
-      after the post round closes. The projected Report view now marks it once
-      the second bout is halted, so the room is told in class; the student
-      `state` payload still omits `is_correct` deliberately, so anyone who was
-      not looking at the screen has no record of it.

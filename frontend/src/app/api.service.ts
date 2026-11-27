@@ -10,8 +10,10 @@ import {
   Comparison,
   Draw,
   Histogram,
+  ImportReport,
   LoginMethods,
   LiveCount,
+  MyResult,
   Participants,
   ParticipationReport,
   Leaderboard,
@@ -104,6 +106,30 @@ export class ApiService {
   }
   getQuiz(id: number): Observable<Quiz> {
     return this.http.get<Quiz>(`${API_BASE}/api/quizzes/${id}`, this.opts);
+  }
+  /** Put a quiz away at the end of a course. Deletes nothing. */
+  archiveQuiz(id: number): Observable<Quiz> {
+    return this.http.post<Quiz>(`${API_BASE}/api/quizzes/${id}/archive`, {}, this.opts);
+  }
+  restoreQuiz(id: number): Observable<Quiz> {
+    return this.http.post<Quiz>(`${API_BASE}/api/quizzes/${id}/restore`, {}, this.opts);
+  }
+  /** A new quiz with the same questions and none of the lectures. */
+  copyQuiz(id: number, title: string): Observable<Quiz> {
+    return this.http.post<Quiz>(`${API_BASE}/api/quizzes/${id}/copy`, { title }, this.opts);
+  }
+  /**
+   * Add questions from a Markdown file, with any figures it names. A dry run
+   * only reports what would be imported and what is refused, and why.
+   */
+  importQuestions(quizId: number, files: File[], dryRun: boolean): Observable<ImportReport> {
+    const form = new FormData();
+    for (const file of files) form.append('files', file, file.name);
+    return this.http.post<ImportReport>(
+      `${API_BASE}/api/quizzes/${quizId}/import?dry_run=${dryRun}`,
+      form,
+      this.opts,
+    );
   }
   /**
    * Render Markdown for the authoring preview.
@@ -342,10 +368,11 @@ export class ApiService {
    * Attendance across every session in a date range — the end-of-term record.
    * Personal data: teacher-only, and not something to project.
    */
-  semesterParticipationCsvUrl(from: string, to: string): string {
+  semesterParticipationCsvUrl(from: string, to: string, archived = false): string {
     const range = new URLSearchParams();
     if (from) range.set('from', from);
     if (to) range.set('to', to);
+    if (archived) range.set('archived', 'true');
     const query = range.toString();
     return `${API_BASE}/api/reports/participation.csv${query ? '?' + query : ''}`;
   }
@@ -363,10 +390,14 @@ export class ApiService {
     to: string,
     assignment: string,
     thresholdPercent?: number,
+    archived = false,
   ): string {
     const query = new URLSearchParams();
     if (from) query.set('from', from);
     if (to) query.set('to', to);
+    // Archived quizzes belong to a course that has ended; their lectures are
+    // left out unless asked for.
+    if (archived) query.set('archived', 'true');
     if (assignment) query.set('assignment', assignment);
     // The server takes a fraction; the form asks for a percentage, which is
     // what a teacher thinks in.
@@ -402,6 +433,10 @@ export class ApiService {
   }
 
   // --- student ---
+  /** Questions whose second bout is halted, with this student's answers. */
+  myResults(code: string): Observable<MyResult[]> {
+    return this.http.get<MyResult[]>(`${API_BASE}/api/sessions/${code}/my-results`, this.opts);
+  }
   sessionState(code: string): Observable<SessionState> {
     return this.http.get<SessionState>(`${API_BASE}/api/sessions/${code}/state`, this.opts);
   }

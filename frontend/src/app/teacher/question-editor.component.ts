@@ -1,7 +1,8 @@
-import { Component, EventEmitter, Input, OnDestroy, Output, signal } from '@angular/core';
+import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import { ApiService } from '../api.service';
+import { MarkdownHtmlDirective } from '../md-html.directive';
 import {
   CHOICE_KINDS,
   QUESTION_KINDS,
@@ -20,6 +21,8 @@ export interface ChoiceDraft {
 
 export interface QuestionDraft {
   text: string;
+  /** Why the answer is right, Markdown; shown to the teacher after the second bout. */
+  explanation: string;
   choices: ChoiceDraft[];
   mode: QuestionMode;
   kind: QuestionKind;
@@ -76,7 +79,7 @@ export function questionSettings(d: QuestionDraft): QuestionSettings {
 @Component({
   selector: 'app-question-editor',
   standalone: true,
-  imports: [FormsModule],
+  imports: [FormsModule, MarkdownHtmlDirective],
   template: `
     <div class="add-q">
       <label class="mode">
@@ -107,9 +110,10 @@ export function questionSettings(d: QuestionDraft): QuestionSettings {
           {{ uploading() ? 'Uploading…' : '🖼 Add image' }}
         </label>
         <span class="md-hint">
-          Markdown supported. Uploads are inserted as an image link — add
-          <code>&#123;width=60%&#125;</code> after one to size it, as a
-          percentage of the column it appears in.
+          Markdown supported, in the choices too. Uploads are inserted as an
+          image link — add <code>&#123;width=60%&#125;</code> after one to size
+          it, as a percentage of the column it appears in. Formulas:
+          <code>$x^2$</code> inline, <code>$$…$$</code> on a line of their own.
         </span>
       </div>
       @if (uploadError()) {
@@ -119,7 +123,7 @@ export function questionSettings(d: QuestionDraft): QuestionSettings {
       @if (draft.text.trim()) {
         <div class="preview">
           <span class="preview-label">Preview</span>
-          <div [innerHTML]="preview()"></div>
+          <div [mdHtml]="preview()"></div>
         </div>
       }
 
@@ -140,7 +144,8 @@ export function questionSettings(d: QuestionDraft): QuestionSettings {
               </label>
             }
             <input [(ngModel)]="c.text" [name]="'c' + formId + $index"
-                   [placeholder]="draft.kind === 'rank' ? 'Item to put in order' : 'Choice text'" />
+                   [placeholder]="draft.kind === 'rank' ? 'Item to put in order' : 'Choice text'"
+                   (ngModelChange)="refreshPreview()" />
             @if (draft.choices.length > 2) {
               <button type="button" class="drop" (click)="removeChoice($index)" title="Remove choice">
                 ✕
@@ -219,6 +224,18 @@ export function questionSettings(d: QuestionDraft): QuestionSettings {
       @if (hasChoices()) {
         <button type="button" (click)="addChoiceRow()">+ choice</button>
       }
+
+
+      <label class="explanation">
+        <span>Explanation <span class="kind-hint">(optional; shown in the Report view
+          after the second bout, and in the handout with answers, never on phones)</span></span>
+        <textarea
+          [(ngModel)]="draft.explanation"
+          [name]="'explanation' + formId"
+          rows="3"
+          placeholder="Why the right answer is right. Markdown and $formulas$ work here too."
+        ></textarea>
+      </label>
       <button (click)="save.emit()" [disabled]="!valid()">{{ submitLabel }}</button>
       @if (showCancel) {
         <button type="button" class="cancel" (click)="cancel.emit()">Cancel</button>
@@ -236,6 +253,9 @@ export function questionSettings(d: QuestionDraft): QuestionSettings {
     `
       .mode { display: block; margin: 0.6rem 0; font-size: 0.85rem; color: #555; }
       .mode select { display: block; margin-top: 0.2rem; max-width: 100%; }
+      .kind-hint { color: #666; font-size: 0.85rem; }
+      .explanation { display: flex; flex-direction: column; gap: 0.25rem; margin: 0.6rem 0; }
+      .explanation textarea { width: 100%; box-sizing: border-box; font: inherit; }
       .choice-row { display: flex; gap: 0.5rem; align-items: center; margin: 0.3rem 0; }
       .mark { display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer;
               border: 1px solid var(--border); border-radius: 6px; padding: 0.25rem 0.5rem;
@@ -266,7 +286,7 @@ export function questionSettings(d: QuestionDraft): QuestionSettings {
     `,
   ],
 })
-export class QuestionEditorComponent implements OnDestroy {
+export class QuestionEditorComponent implements OnInit, OnDestroy {
   @Input({ required: true }) draft!: QuestionDraft;
   readonly modes = QUESTION_MODES;
   readonly kinds = QUESTION_KINDS;
@@ -286,6 +306,12 @@ export class QuestionEditorComponent implements OnDestroy {
 
   constructor(private api: ApiService) {}
 
+  ngOnInit(): void {
+    // An edit opens on an existing question: show it rendered straight away,
+    // not only once something has been typed.
+    if (this.draft.text.trim()) this.refreshPreview();
+  }
+
   ngOnDestroy(): void {
     if (this.previewTimer) clearTimeout(this.previewTimer);
   }
@@ -299,7 +325,16 @@ export class QuestionEditorComponent implements OnDestroy {
         this.preview.set('');
         return;
       }
-      this.api.renderMarkdown(text).subscribe({
+      // The choices are Markdown too, so they belong in the preview: a
+      // formula with a typo should be caught here, not on the projector.
+      const choices =
+        this.hasChoices()
+          ? this.draft.choices
+              .filter((c) => c.text.trim())
+              .map((c, i) => `${i + 1}. ${c.text.trim()}`)
+              .join('\n')
+          : '';
+      this.api.renderMarkdown(choices ? `${text}\n\n${choices}` : text).subscribe({
         next: ({ html }) => this.preview.set(html),
         error: () => this.preview.set(''),
       });
