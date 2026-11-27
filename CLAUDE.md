@@ -540,6 +540,38 @@ session is excluded from `sessions_in_range` (so from both term reports),
 its participation report is empty, and the views that name students
 (`participation.csv`, the Canvas files, discussants) answer 409.
 
+## Two lines of this code, and how to merge between them
+
+This code lives in two repositories that have drifted apart, and a merge
+between them is a port, not a formality.
+
+- `statisticalbiotechnology/quizbinf` (`origin`) is the KTH course's line,
+  deployed on SciLifeLab Serve. Its questions are multiple choice or a word
+  cloud: `Kind` (`choice`, `text`), `Question.max_words`, `Answer.text`.
+- `arneelof/quizbinf` (`fork`) is what quiz.bioinfo.se runs. It has eight
+  question kinds (`QuestionKind`, per-kind `settings`, `Answer.value`),
+  question modes, anonymous sessions and competitions.
+
+The two word clouds are separate implementations with **different database
+schemas**, so their Alembic histories fork: `origin` has
+`several_words_per_answer` and its parent, the fork has `question_kinds` and
+`competition_sessions`. When `origin/main` is merged into the fork:
+
+- Keep the fork's question kinds; leave `origin`'s cloud out (its `Kind`,
+  `max_words`, `Answer.text`, `word_cloud`, `submitWords`, its test file).
+- Re-parent any new `origin` migration onto the fork's head, and drop one that
+  alters a column only `origin` has.
+- A word cloud is kind `word` here, and `text` means free-text cards. Code from
+  `origin` that tests `kind === 'text'` to mean a cloud compiles unchanged and
+  is wrong.
+- New `origin` code written for single-choice questions (the finished-question
+  list on phones, the Markdown import) stays single-choice until somebody
+  extends it on purpose.
+
+Going the other way, a pull request from the fork to `origin` is not possible
+without first deciding which word cloud survives and migrating the other
+side's stored answers.
+
 ## Competitions (Kahoot-style)
 
 A session started with `?competition=true&time_limit=N`
