@@ -3,8 +3,9 @@ import { expect, test } from '@playwright/test';
 /**
  * What a student's phone shows once a question is finished.
  *
- * Nothing until the second bout is halted, since the bars between the bouts
- * would steer the discussion; after it, the class's distribution before and
+ * For a question set to show its results only after the second bout: nothing
+ * until that bout is halted, since the bars between the bouts would steer the
+ * discussion; after it, the class's distribution before and
  * after, the student's own two answers, and the correct choice.
  */
 
@@ -30,6 +31,9 @@ async function authorQuestion(page, quizTitle, questionText, choices) {
   }
   // First choice is the correct one.
   await quiz.locator('.add-q .choice-row input[type="radio"]').first().check();
+  // The mode that keeps the first bout's bars off the phones until the second
+  // is halted; the default shows them after each bout.
+  await quiz.locator('.add-q select[name="qmode"]').selectOption('twice_end');
   await quiz.getByRole('button', { name: 'Save question' }).click();
   await expect(quiz.locator('ol li').first()).toContainText(questionText);
   return quiz;
@@ -93,15 +97,15 @@ test('a phone shows the finished question, and nothing before it is finished', a
   await expect(rows.nth(0)).toHaveClass(/correct/);
   await expect(rows.nth(0).locator('.tick')).toHaveCount(1);
   await expect(rows.nth(1).locator('.tick')).toHaveCount(0);
-  await expect(rows.nth(0).locator('.mine')).toHaveText('you, after discussion');
-  await expect(rows.nth(1).locator('.mine')).toHaveText('you, first');
-  await expect(rows.nth(0).locator('.bar.pre b')).toHaveText('0%');
-  await expect(rows.nth(0).locator('.bar.post b')).toHaveText('100%');
-  await expect(rows.nth(1).locator('.bar.pre b')).toHaveText('100%');
+  await expect(rows.nth(0).locator('.rmine')).toHaveText('you, after discussion');
+  await expect(rows.nth(1).locator('.rmine')).toHaveText('you, first');
+  await expect(rows.nth(0).locator('.rbar.pre b')).toHaveText('0%');
+  await expect(rows.nth(0).locator('.rbar.post b')).toHaveText('100%');
+  await expect(rows.nth(1).locator('.rbar.pre b')).toHaveText('100%');
 
   // A student who did not answer still sees the class, and is told so.
   await expect(quiet.locator('.result')).toHaveCount(1, { timeout: 10000 });
-  await expect(quiet.locator('.result .mine')).toHaveCount(0);
+  await expect(quiet.locator('.result .rmine')).toHaveCount(0);
   await expect(quiet.locator('.result .note')).toContainText('did not answer');
 
   await teacherCtx.close();

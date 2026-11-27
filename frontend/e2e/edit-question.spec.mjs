@@ -123,7 +123,8 @@ test('an unused question can be deleted, an asked one cannot', async ({ browser 
   ]);
 
   // Never asked: it goes.
-  await quiz.getByRole('button', { name: 'Delete' }).click();
+  // Exact: the quiz has its own “Delete quiz” button.
+  await quiz.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(quiz.getByText('Throwaway question')).toHaveCount(0);
 
   // Now one that gets asked and answered.
@@ -140,7 +141,7 @@ test('an unused question can be deleted, an asked one cannot', async ({ browser 
     .locator('section.quiz')
     .filter({ has: page.getByRole('heading', { name: 'Deletable quiz', exact: true }) })
     .last();
-  await used.getByRole('button', { name: 'Delete' }).click();
+  await used.getByRole('button', { name: 'Delete', exact: true }).click();
 
   // Refused, and the reason is shown against the question.
   await expect(used.locator('.error')).toContainText('already been asked');

@@ -152,8 +152,9 @@ test('a way in stays on screen once the questions have started', async ({ browse
   await expect(qr).toBeVisible();
   const big = await qr.boundingBox();
   expect(big.width).toBeGreaterThan(300);
-  // It must actually be an image, not a broken one.
-  expect(await qr.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
+  // It must actually be an image, not a broken one. Polled: the element is
+  // visible a moment before its image has loaded.
+  await expect.poll(() => qr.evaluate((el) => el.naturalWidth)).toBeGreaterThan(0);
 
   await page.getByRole('link', { name: 'Control', exact: true }).click();
   await page.getByRole('button', { name: 'Open 1st bout (pre)' }).click();
@@ -222,7 +223,8 @@ test('the code stays full size while a word cloud is asked', async ({ browser })
   const quiz = await newQuiz(page, 'Cloud QR quiz');
   await quiz.locator('details').first().locator('summary').click();
   await quiz.locator('textarea[name="qtext"]').fill('What do you expect to learn?');
-  await quiz.getByLabel('Word cloud').check();
+  await quiz.locator('select[name="qkind"]').selectOption('word');
+  await quiz.locator('select[name="qmode"]').selectOption('once');
   await quiz.getByRole('button', { name: 'Save question' }).click();
   await expect(quiz.getByText('What do you expect to learn?').first()).toBeVisible();
   await addQuestion(quiz, 'Which aligns locally', ['a', 'b']);
@@ -230,7 +232,7 @@ test('the code stays full size while a word cloud is asked', async ({ browser })
   await page.waitForURL('**/teacher/session/*/join');
 
   await page.getByRole('link', { name: 'Control', exact: true }).click();
-  await page.getByRole('button', { name: 'Open for words' }).click();
+  await page.getByRole('button', { name: 'Open question' }).click();
   await page.getByRole('link', { name: 'Join', exact: true }).click();
 
   await expect(page.locator('app-question-panel')).toContainText('What do you expect to learn?');

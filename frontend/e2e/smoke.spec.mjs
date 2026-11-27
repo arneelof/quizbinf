@@ -174,8 +174,10 @@ test('teacher runs a session and a student follows it live', async ({ browser })
   await expect(teacher.locator('.bar.pre')).toHaveCount(2);
   await expect(teacher.locator('.bar.post')).toHaveCount(2);
 
-  // Answering is refused once the round is halted.
-  await expect(student.locator('.waiting')).toBeVisible();
+  // Once the round is halted the phone shows the result, and no choices to
+  // answer with.
+  await expect(student.locator('.hist')).toBeVisible();
+  await expect(student.locator('button.choice')).toHaveCount(0);
 
   // --- reset makes the question available again (for rehearsing) ---
   await goto('Control');
