@@ -39,8 +39,23 @@ def _create_secret(path: Path) -> str | None:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
         # Lost the race, and that is fine: the winner's secret is the one
-        # every other process will read.
-        return _read_secret(path)
+        # every other process will read. But the file exists from the moment
+        # the winner opens it and holds the secret only once the winner has
+        # written it, so a loser arriving in between reads an empty file. Wait
+        # for the content rather than conclude there is none: giving up here
+        # is a worker signing cookies with a secret of its own. Only an *empty*
+        # file is waited for: one that cannot be read at all (another uid's)
+        # will not become readable by waiting.
+        deadline = time.monotonic() + 2.0
+        while True:
+            try:
+                stored = path.read_text().strip()
+            except OSError:
+                # Not empty but unreadable; `_read_secret` says why.
+                return _read_secret(path)
+            if stored or time.monotonic() > deadline:
+                return stored or None
+            time.sleep(0.01)
     except OSError as exc:
         log.error("cannot create a session secret at %s: %s", path, exc)
         return None
@@ -260,7 +275,13 @@ class Settings(BaseSettings):
         path = Path(self.data_dir)
         try:
             path.mkdir(parents=True, exist_ok=True)
-            probe = path / ".write-test"
+            # A name of its own for every probe. With one shared name, two
+            # processes (or threads) asking at once delete each other's file:
+            # the second `unlink` raises, and that caller concludes the volume
+            # is read-only, which for the next `WRITABILITY_TTL` seconds means
+            # a database in the working directory and a session secret no
+            # other worker shares. A cold start is exactly when they all ask.
+            probe = path / f".write-test-{os.getpid()}-{secrets.token_hex(4)}"
             probe.touch()
             probe.unlink()
             answer = path
