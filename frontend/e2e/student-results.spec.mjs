@@ -92,6 +92,8 @@ test('a phone shows the finished question, and nothing before it is finished', a
   const result = student.locator('.result');
   await expect(result).toHaveCount(1, { timeout: 10000 });
   await expect(result.locator('summary')).toContainText('Which is local?');
+  // Once, not twice: the plain result of the round gives way to the list.
+  await expect(student.locator('.hist')).toHaveCount(0);
   const rows = result.locator('.rchoice');
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toHaveClass(/correct/);

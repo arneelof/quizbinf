@@ -203,7 +203,11 @@ const RETRYABLE_STATUSES = [0, 502, 503, 504];
             <p class="rename"><button type="button" (click)="renaming.set(true)">Change nickname</button></p>
           }
         } @else {
-          @if (s.closed_round_result && s.closed_round_question && !isBars(s.closed_round_question)) {
+          @if (finished(s)) {
+            <!-- The question just halted is in the list below, which shows the
+                 same bars and more; drawing it twice only pushes that down. -->
+            <p class="waiting">Waiting for the teacher to open a question…</p>
+          } @else if (s.closed_round_result && s.closed_round_question && !isBars(s.closed_round_question)) {
             <p class="phase">Results</p>
             <div class="qtext" [mdHtml]="s.closed_round_question.text_html"></div>
             <app-result-view
@@ -556,6 +560,13 @@ export class StudentSessionComponent implements OnInit, OnDestroy {
       return;
     }
     this.resultsTimer = setTimeout(fetch, Math.random() * 2500);
+  }
+
+  /** Whether the question whose round was just halted is among the finished
+   *  ones listed below, so that its result is not drawn a second time. */
+  finished(s: SessionState): boolean {
+    const id = s.closed_round_question?.id;
+    return id !== undefined && this.results().some((r) => r.question.id === id);
   }
 
   share(counts: Record<number, number>, choiceId: number): number {
